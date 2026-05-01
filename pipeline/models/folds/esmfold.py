@@ -39,3 +39,28 @@ class ESMFold(FoldModel):
 			pae = (output['aligned_confidence_probs'].cpu().numpy()[0] * np.arange(64)).mean(-1) * 31
 			mask = output['atom37_atom_exists'].cpu().numpy()[0,:,1] == 1
 		return pdb_str, pae[mask,:][:,mask]
+
+	def predict_batch(self, seqs):
+		"""
+		Predict structures for a batch of sequences in a single forward pass.
+		ESMFold pads to the longest sequence internally; per-sample outputs
+		are unpadded by slicing to each input's true length.
+
+		Args:
+			seqs:
+				List of input sequences. Order is preserved on the way out.
+
+		Returns:
+			List of (pdb_str, pae) tuples, one per input sequence, where pae
+			is an [N_b, N_b] matrix with N_b = len(seqs[b]).
+		"""
+		with torch.no_grad():
+			output = self.model.infer(seqs, num_recycles=3)
+			pdb_strs = self.model.output_to_pdb(output)
+			acp = output['aligned_confidence_probs'].cpu().numpy()
+		results = []
+		for b, seq in enumerate(seqs):
+			L = len(seq)
+			pae = (acp[b, :L, :L] * np.arange(64)).mean(-1) * 31
+			results.append((pdb_strs[b], pae))
+		return results

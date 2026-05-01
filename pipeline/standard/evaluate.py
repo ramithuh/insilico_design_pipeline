@@ -50,7 +50,7 @@ def load_fold_model(name, device):
 		print('Invalid fold model: {}'.format(name))
 		exit(0)
 
-def load_pipeline(name, inverse_fold_model, fold_model):
+def load_pipeline(name, inverse_fold_model, fold_model, fold_batch_size=1):
 	"""
 	Load standard evaluation pipeline.
 
@@ -64,6 +64,8 @@ def load_pipeline(name, inverse_fold_model, fold_model):
 		fold_model:
 			A structure prediction model (an instance of a derived class whose
 			base class is defined in pipeline/models/folds/base.py).
+		fold_batch_size:
+			Number of sequences per fold-model forward pass. Default to 1.
 
 	Returns:
 		An standard evaluation pipeline (an instance of a derived class whose
@@ -72,10 +74,10 @@ def load_pipeline(name, inverse_fold_model, fold_model):
 	print('Load pipeline')
 	if name == 'unconditional':
 		from pipeline.standard.unconditional import UnconditionalPipeline
-		return UnconditionalPipeline(inverse_fold_model, fold_model)
+		return UnconditionalPipeline(inverse_fold_model, fold_model, fold_batch_size=fold_batch_size)
 	elif name == 'scaffold':
 		from pipeline.standard.scaffold import ScaffoldPipeline
-		return ScaffoldPipeline(inverse_fold_model, fold_model)
+		return ScaffoldPipeline(inverse_fold_model, fold_model, fold_batch_size=fold_batch_size)
 	else:
 		print('Invalid pipeline: {}'.format(name))
 		exit(0)
@@ -137,7 +139,8 @@ class EvaluationRunner(MultiProcessor):
 			'version',
 			'verbose',
 			'inverse_fold_model_name',
-			'fold_model_name'
+			'fold_model_name',
+			'fold_batch_size'
 		]
 
 		# Create constants
@@ -163,7 +166,8 @@ class EvaluationRunner(MultiProcessor):
 		pipeline = load_pipeline(
 			constants['version'],
 			load_inverse_fold_model(constants['inverse_fold_model_name'], device),
-			load_fold_model(constants['fold_model_name'], device)
+			load_fold_model(constants['fold_model_name'], device),
+			fold_batch_size=constants['fold_batch_size']
 		)
 
 		# Evaluate
@@ -189,5 +193,6 @@ if __name__ == '__main__':
 	parser.add_argument('--fold_model_name', type=str, help='Fold model name', default='esmfold')
 	parser.add_argument('--num_processes', type=int, help='Number of processes', default=1)
 	parser.add_argument('--num_devices', type=int, help='Number of GPU devices', default=1)
+	parser.add_argument('--fold_batch_size', type=int, help='Number of sequences per fold-model forward pass', default=1)
 	args = parser.parse_args()
 	main(args)

@@ -35,7 +35,8 @@ class Pipeline(ABC):
 		inverse_fold_model,
 		fold_model,
 		tm_score_exec='packages/TMscore/TMscore',
-		tm_align_exec='packages/TMscore/TMalign'
+		tm_align_exec='packages/TMscore/TMalign',
+		fold_batch_size=1
 	):
 		"""
 		Args:
@@ -49,11 +50,16 @@ class Pipeline(ABC):
 				Path to TMscore executable. Default to 'packages/TMscore/TMscore'.
 			tm_align_exec:
 				Path to TMalign executable. Default to 'packages/TMalign/TMalign'.
+			fold_batch_size:
+				Number of sequences per fold-model forward pass. ESMFold pads to the
+				longest sequence in the batch, so this works best when batched
+				sequences have similar lengths. Default to 1 (sequential).
 		"""
 		self.inverse_fold_model = inverse_fold_model
 		self.fold_model = fold_model
 		self.tm_score_exec = tm_score_exec
 		self.tm_align_exec = tm_align_exec
+		self.fold_batch_size = fold_batch_size
 
 	@abstractmethod
 	def evaluate(self, rootdir, clean=True, verbose=True):
@@ -131,24 +137,27 @@ class Pipeline(ABC):
 		assert not os.path.exists(structures_dir), 'Output structures directory existed'
 		os.mkdir(structures_dir)
 
-		# Process
-		for filepath in tqdm(
-			glob.glob(os.path.join(sequences_dir, '*.txt')),
-			desc='Folding', disable=not verbose
-		):
+		# Flatten all (domain, resample_idx, seq) jobs across input files
+		jobs = []
+		for filepath in sorted(glob.glob(os.path.join(sequences_dir, '*.txt'))):
 			domain_name = filepath.split('/')[-1].split('.')[0]
 			with open(filepath) as file:
 				seqs = [line.strip() for line in file if line[0] != '>']
-			for i in range(len(seqs)):
+			for i, seq in enumerate(seqs):
+				jobs.append((domain_name, i, seq))
 
-				# Define output filepaths
+		# Run folding in batches; preserves output filename convention
+		batch_size = max(1, self.fold_batch_size)
+		for start in tqdm(
+			range(0, len(jobs), batch_size),
+			desc='Folding', disable=not verbose
+		):
+			chunk = jobs[start:start + batch_size]
+			seqs_chunk = [job[2] for job in chunk]
+			results = self.fold_model.predict_batch(seqs_chunk)
+			for (domain_name, i, _), (pdb_str, pae) in zip(chunk, results):
 				output_pdb_filepath = os.path.join(structures_dir, f'{domain_name}-resample_{i}.pdb')
 				output_pae_filepath = os.path.join(structures_dir, f'{domain_name}-resample_{i}.pae.txt')
-				
-				# Run structure prediction
-				pdb_str, pae = self.fold_model.predict(seqs[i])
-				
-				# Save
 				np.savetxt(output_pae_filepath, pae, '%.3f')
 				with open(output_pdb_filepath, 'w') as f:
 					f.write(pdb_str)
